@@ -8,7 +8,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from db import get_db
+from history import HIDDEN, created, diff, get_actor, get_history, log_change, snapshot
 from models import User
+
+RESOURCE = "users"
 
 EMAIL_PATTERN = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
 
@@ -58,17 +61,24 @@ def get_users(db: Session = Depends(get_db)):
     users = db.scalars(select(User).order_by(User.id)).all()
     return {"items": [UserOut.model_validate(user) for user in users]}
 
+@router.get("/{id}/history")
+def get_user_history(id: int, db: Session = Depends(get_db)):
+    return get_history(db, RESOURCE, id, record_exists=db.get(User, id) is not None)
+
 @router.get("/{id}")
 def get_user(id: int, db: Session = Depends(get_db)):
     return {"items": UserOut.model_validate(_get_user_or_404(db, id))}
 
 @router.post("")
-def create_user(user: UserCreate, db: Session = Depends(get_db)):
+def create_user(user: UserCreate, db: Session = Depends(get_db), actor: int | None = Depends(get_actor)):
     data = user.model_dump()
     data["password"] = hash_password(data["password"])
     new_user = User(**data)
     db.add(new_user)
     try:
+        db.flush()
+        log_change(db, RESOURCE, new_user.id, "create",
+                   created({**data, "password": HIDDEN}), actor or new_user.id)
         db.commit()
     except IntegrityError as e:
         db.rollback()
@@ -93,17 +103,23 @@ def _get_user_or_404(db: Session, id: int) -> User:
     return user
 
 
-def _update_user(id: int, fields: dict, db: Session):
+def _update_user(id: int, fields: dict, db: Session, actor: int | None, action: str):
     if not fields:
         raise HTTPException(status_code=400, detail="Brak pol do aktualizacji")
 
+    user = _get_user_or_404(db, id)
+
+    changes = diff(snapshot(user, [f for f in fields if f != "password"]),
+                   {f: v for f, v in fields.items() if f != "password"})
     if "password" in fields:
+        if not check_password(fields["password"], user.password):
+            changes["password"] = {"old": HIDDEN, "new": HIDDEN}
         fields["password"] = hash_password(fields["password"])
 
-    user = _get_user_or_404(db, id)
     for field, value in fields.items():
         setattr(user, field, value)
 
+    log_change(db, RESOURCE, id, action, changes, actor)
     try:
         db.commit()
     except IntegrityError as e:
@@ -115,10 +131,10 @@ def _update_user(id: int, fields: dict, db: Session):
 
 
 @router.put("/{id}")
-def replace_user(id: int, user: UserUpdate, db: Session = Depends(get_db)):
-    return _update_user(id, user.model_dump(), db)
+def replace_user(id: int, user: UserUpdate, db: Session = Depends(get_db), actor: int | None = Depends(get_actor)):
+    return _update_user(id, user.model_dump(), db, actor, "update")
 
 
 @router.patch("/{id}")
-def update_user(id: int, user: UserPatch, db: Session = Depends(get_db)):
-    return _update_user(id, user.model_dump(exclude_unset=True, exclude_none=True), db)
+def update_user(id: int, user: UserPatch, db: Session = Depends(get_db), actor: int | None = Depends(get_actor)):
+    return _update_user(id, user.model_dump(exclude_unset=True, exclude_none=True), db, actor, "patch")

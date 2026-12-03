@@ -5,7 +5,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from db import get_db
+from history import created, diff, get_actor, get_history, log_change, snapshot
 from models import SubscriptionType
+
+RESOURCE = "types"
 
 class SubType(BaseModel):
     name: str = Field(min_length=1, max_length=50)
@@ -32,15 +35,21 @@ def get_types(db: Session = Depends(get_db)):
     types = db.scalars(select(SubscriptionType).order_by(SubscriptionType.name)).all()
     return {"items": [SubTypeOut.model_validate(sub_type) for sub_type in types]}
 
+@router.get("/{name}/history")
+def get_type_history(name: str, db: Session = Depends(get_db)):
+    return get_history(db, RESOURCE, name, record_exists=db.get(SubscriptionType, name) is not None)
+
 @router.get("/{name}")
 def get_type(name: str, db: Session = Depends(get_db)):
     return {"items": SubTypeOut.model_validate(_get_type_or_404(db, name))}
 
 
 @router.post("")
-def create_type(sub: SubType, db: Session = Depends(get_db)):
-    new_type = SubscriptionType(**sub.model_dump())
+def create_type(sub: SubType, db: Session = Depends(get_db), actor: int | None = Depends(get_actor)):
+    data = sub.model_dump()
+    new_type = SubscriptionType(**data)
     db.add(new_type)
+    log_change(db, RESOURCE, new_type.name, "create", created(data), actor)
     try:
         db.commit()
     except IntegrityError as e:
@@ -59,13 +68,16 @@ def _get_type_or_404(db: Session, name: str) -> SubscriptionType:
     return sub_type
 
 
-def _update_type(name: str, fields: dict, db: Session):
+def _update_type(name: str, fields: dict, db: Session, actor: int | None, action: str):
     if not fields:
         raise HTTPException(status_code=400, detail="Brak pol do aktualizacji")
 
     sub_type = _get_type_or_404(db, name)
+    changes = diff(snapshot(sub_type, list(fields)), fields)
     for field, value in fields.items():
         setattr(sub_type, field, value)
+
+    log_change(db, RESOURCE, name, action, changes, actor)
 
     try:
         db.commit()
@@ -78,10 +90,10 @@ def _update_type(name: str, fields: dict, db: Session):
 
 
 @router.put("/{name}")
-def replace_type(name: str, sub: SubTypeUpdate, db: Session = Depends(get_db)):
-    return _update_type(name, sub.model_dump(), db)
+def replace_type(name: str, sub: SubTypeUpdate, db: Session = Depends(get_db), actor: int | None = Depends(get_actor)):
+    return _update_type(name, sub.model_dump(), db, actor, "update")
 
 
 @router.patch("/{name}")
-def update_type(name: str, sub: SubTypePatch, db: Session = Depends(get_db)):
-    return _update_type(name, sub.model_dump(exclude_unset=True, exclude_none=True), db)
+def update_type(name: str, sub: SubTypePatch, db: Session = Depends(get_db), actor: int | None = Depends(get_actor)):
+    return _update_type(name, sub.model_dump(exclude_unset=True, exclude_none=True), db, actor, "patch")
