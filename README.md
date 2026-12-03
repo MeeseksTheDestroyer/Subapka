@@ -96,6 +96,7 @@ Obiekt użytkownika:
 | POST | `/users` | `name`, `email`, `password` | `{"ok": true, "id": ...}` | 400, 422 |
 | PUT | `/users/{id}` | `name`, `email`, `password` | zaktualizowany użytkownik | 400, 404, 422 |
 | PATCH | `/users/{id}` | dowolne z: `name`, `email`, `password` | zaktualizowany użytkownik | 400, 404, 422 |
+| GET | `/users/{id}/history` | — | historia zmian | 404 |
 
 `name` i `email` muszą być unikalne (inaczej 400).
 
@@ -137,6 +138,7 @@ Domyślnie w bazie są typy `weekly`, `monthly` i `yearly`.
 | POST | `/types` | `name`, `label` | utworzony typ | 400, 422 |
 | PUT | `/types/{name}` | `label` | zaktualizowany typ | 404, 422 |
 | PATCH | `/types/{name}` | `label` (opcjonalnie) | zaktualizowany typ | 400, 404, 422 |
+| GET | `/types/{name}/history` | — | historia zmian | 404 |
 
 Nazwy typu nie da się zmienić: PUT i PATCH zmieniają tylko `label`.
 
@@ -167,6 +169,8 @@ PUT `/types/monthly`:
 | POST | `/subscriptions` | wszystkie pola, `status` opcjonalny (domyślnie `active`) | `{"ok": true, "id": ...}` | 400, 422 |
 | PUT | `/subscriptions/{id}` | wszystkie pola, łącznie ze `status` | zaktualizowana subskrypcja | 400, 404, 422 |
 | PATCH | `/subscriptions/{id}` | dowolne z pól | zaktualizowana subskrypcja | 400, 404, 422 |
+| DELETE | `/subscriptions/{id}` | — | usunięta subskrypcja | 400, 404 |
+| GET | `/subscriptions/{id}/history` | — | historia zmian | 404 |
 
 GET `/subscriptions` przyjmuje opcjonalne filtry w query stringu: `user_id` i `status`, np. `/subscriptions?user_id=2&status=active`. Niepoprawna wartość filtra (np. `status=paused`) zwraca 422. Wyniki są posortowane po `renewal_date`, a potem po `id`.
 
@@ -202,3 +206,46 @@ GET `/subscriptions?user_id=2`:
   ]
 }
 ```
+
+### Historia zmian: `/{zasób}/{id}/history`
+
+Każdy POST, PUT, PATCH i DELETE na `/users`, `/types` i `/subscriptions` zapisuje wpis w tabeli `history`
+w tej samej transakcji co zmiana. Historia nie ma klucza obcego do rekordu, więc **przetrwa usunięcie rekordu**:
+`GET /subscriptions/{id}/history` działa także po DELETE i zawiera wpis `delete`.
+
+**Kto zmienił** – nagłówek `X-User-Id` (id zalogowanego użytkownika). Jest opcjonalny; bez niego `changed_by` = `null`
+(zmiana „z API”). Nieistniejące id w nagłówku zwraca 400. Przy rejestracji (POST `/users` bez nagłówka) autorem jest nowy użytkownik.
+
+| Pole | Opis |
+|---|---|
+| `action` | `create`, `update` (PUT), `patch` (PATCH), `cancel`, `restore`, `delete` |
+| `changes` | `{"pole": {"old": ..., "new": ...}}` – tylko pola, które faktycznie się zmieniły |
+| `changed_by` / `changed_by_name` | id i nazwa autora zmiany albo `null` |
+| `changed_at` | czas w UTC, np. `"2026-12-03T18:37:00Z"` |
+
+- `cancel` / `restore`: zmiana, w której zmienił się **tylko** `status` (na `cancelled` / `active`). Jeśli PUT/PATCH zmienia też inne pola, akcja to `update` / `patch`.
+- Hasła nigdy nie trafiają do historii – zmiana hasła to `{"old": "***", "new": "***"}`.
+- Wpisy sortowane od najstarszego. 404 tylko gdy rekord nie istnieje i nie ma żadnej historii.
+
+```bash
+curl -X PATCH http://localhost:3000/api/subscriptions/2 \
+  -H "Content-Type: application/json" -H "X-User-Id: 1" \
+  -d '{"price": 25.99}'
+curl http://localhost:3000/api/subscriptions/2/history
+```
+
+```json
+{
+  "items": [
+    {"id": 6, "resource": "subscriptions", "record_id": "2", "action": "create",
+     "changes": {"name": {"old": null, "new": "Spotify"}, "...": "..."},
+     "changed_by": null, "changed_by_name": null, "changed_at": "2026-12-03T18:00:00Z"},
+    {"id": 9, "resource": "subscriptions", "record_id": "2", "action": "patch",
+     "changes": {"price": {"old": 23.99, "new": 25.99}},
+     "changed_by": 1, "changed_by_name": "jan", "changed_at": "2026-12-03T18:37:00Z"}
+  ]
+}
+```
+
+Na frontendzie kliknięcie w wiersz subskrypcji rozwija jej historię. Historia użytkowników, typów
+i wpisy po usunięciu subskrypcji są dostępne tylko przez API.

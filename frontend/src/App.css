@@ -84,3 +84,38 @@ td {
   justify-content: flex-end;
 }
 
+
+tr.clickable {
+  cursor: pointer;
+}
+
+tr.clickable:hover,
+tr.clickable.open {
+  background: rgba(127, 127, 127, 0.08);
+}
+
+tr.history-row > td {
+  padding: 4px 8px 16px 28px;
+}
+
+.history {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-left: 2px solid var(--border);
+}
+
+.history li {
+  padding: 6px 0 6px 12px;
+}
+
+.history .meta {
+  font-size: 0.9em;
+  opacity: 0.75;
+}
+
+.history .changes {
+  margin: 2px 0 0;
+  padding-left: 18px;
+  font-size: 0.9em;
+}

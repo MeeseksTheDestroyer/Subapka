@@ -9,11 +9,15 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from db import get_db
+from history import created, deleted, diff, get_actor, get_history, log_change, snapshot
 from models import Subscription
 
 router = APIRouter(prefix="/subscriptions", tags=["subscriptions"])
 
 Status = Literal["active", "cancelled"]
+
+RESOURCE = "subscriptions"
+FIELDS = ["name", "price", "currency", "type", "renewal_date", "user_id", "status"]
 
 
 class SubCreate(BaseModel):
@@ -72,16 +76,24 @@ def get_subs(user_id: int | None = None, status: Status | None = None, db: Sessi
     return {"items": [SubOut.model_validate(sub) for sub in subs]}
 
 
+@router.get("/{sub_id}/history")
+def get_sub_history(sub_id: int, db: Session = Depends(get_db)):
+    return get_history(db, RESOURCE, sub_id, record_exists=db.get(Subscription, sub_id) is not None)
+
+
 @router.get("/{sub_id}")
 def get_sub(sub_id: int, db: Session = Depends(get_db)):
     return {"items": SubOut.model_validate(_get_sub_or_404(db, sub_id))}
 
 
 @router.post("")
-def create_sub(sub: SubCreate, db: Session = Depends(get_db)):
-    new_sub = Subscription(**sub.model_dump())
+def create_sub(sub: SubCreate, db: Session = Depends(get_db), actor: int | None = Depends(get_actor)):
+    data = sub.model_dump()
+    new_sub = Subscription(**data)
     db.add(new_sub)
     try:
+        db.flush()
+        log_change(db, RESOURCE, new_sub.id, "create", created(data), actor)
         db.commit()
     except IntegrityError as e:
         db.rollback()
@@ -97,14 +109,22 @@ def _get_sub_or_404(db: Session, sub_id: int) -> Subscription:
     return sub
 
 
-def _update_sub(sub_id: int, fields: dict, db: Session):
+def _action_for(method_action: str, changes: dict) -> str:
+    if set(changes) == {"status"}:
+        return "cancel" if changes["status"]["new"] == "cancelled" else "restore"
+    return method_action
+
+
+def _update_sub(sub_id: int, fields: dict, db: Session, actor: int | None, method_action: str):
     if not fields:
         raise HTTPException(status_code=400, detail="Brak pól do aktualizacji")
 
     sub = _get_sub_or_404(db, sub_id)
+    changes = diff(snapshot(sub, list(fields)), fields)
     for field, value in fields.items():
         setattr(sub, field, value)
 
+    log_change(db, RESOURCE, sub_id, _action_for(method_action, changes), changes, actor)
     try:
         db.commit()
     except IntegrityError as e:
@@ -114,27 +134,29 @@ def _update_sub(sub_id: int, fields: dict, db: Session):
 
     return {"items": SubOut.model_validate(sub)}
 
-def _delete_sub(sub_id: int, db: Session):
+def _delete_sub(sub_id: int, db: Session, actor: int | None):
     sub = _get_sub_or_404(db, sub_id)
+    out = SubOut.model_validate(sub)
 
     try:
+        log_change(db, RESOURCE, sub_id, "delete", deleted(snapshot(sub, FIELDS)), actor)
         db.delete(sub)
         db.commit()
     except IntegrityError as e:
         db.rollback()
         print(f"Error deleting subscription: {e.orig}")
         raise HTTPException(status_code=400, detail="Nie można usunąć subskrypcji")
-    return sub
+    return {"items": out}
 
 @router.put("/{sub_id}")
-def replace_sub(sub_id: int, sub: SubUpdate, db: Session = Depends(get_db)):
-    return _update_sub(sub_id, sub.model_dump(), db)
+def replace_sub(sub_id: int, sub: SubUpdate, db: Session = Depends(get_db), actor: int | None = Depends(get_actor)):
+    return _update_sub(sub_id, sub.model_dump(), db, actor, "update")
 
 
 @router.patch("/{sub_id}")
-def update_sub(sub_id: int, sub: SubPatch, db: Session = Depends(get_db)):
-    return _update_sub(sub_id, sub.model_dump(exclude_unset=True, exclude_none=True), db)
+def update_sub(sub_id: int, sub: SubPatch, db: Session = Depends(get_db), actor: int | None = Depends(get_actor)):
+    return _update_sub(sub_id, sub.model_dump(exclude_unset=True, exclude_none=True), db, actor, "patch")
 
 @router.delete("/{sub_id}")
-def delete_sub(sub_id: int, db: Session = Depends(get_db)):
-    return _delete_sub(sub_id, db)
+def delete_sub(sub_id: int, db: Session = Depends(get_db), actor: int | None = Depends(get_actor)):
+    return _delete_sub(sub_id, db, actor)
