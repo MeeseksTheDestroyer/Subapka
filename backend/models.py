@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import CHAR, TIMESTAMP, CheckConstraint, Date, ForeignKey, Numeric, String, func
+from sqlalchemy import CHAR, JSON, TIMESTAMP, CheckConstraint, Date, DateTime, ForeignKey, Index, Numeric, String, func
 from sqlalchemy.dialects.mysql import INTEGER
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -50,3 +50,20 @@ class Subscription(Base):
 
     user: Mapped[User] = relationship(back_populates="subscriptions")
     sub_type: Mapped[SubscriptionType] = relationship(back_populates="subscriptions")
+
+
+class History(Base):
+    __tablename__ = "history"
+    __table_args__ = (
+        CheckConstraint("resource IN ('users', 'types', 'subscriptions')"),
+        CheckConstraint("action IN ('create', 'update', 'patch', 'cancel', 'restore', 'delete')"),
+        Index("idx_history_record", "resource", "record_id", "changed_at"),
+    )
+
+    id: Mapped[int] = mapped_column(INTEGER(unsigned=True), primary_key=True)
+    resource: Mapped[str] = mapped_column(String(20))
+    record_id: Mapped[str] = mapped_column(String(50))
+    action: Mapped[str] = mapped_column(String(20))
+    changes: Mapped[dict | None] = mapped_column(JSON)
+    changed_by: Mapped[int | None] = mapped_column(INTEGER(unsigned=True))
+    changed_at: Mapped[datetime] = mapped_column(DateTime)
