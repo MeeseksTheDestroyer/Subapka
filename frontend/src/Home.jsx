@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
+import History from './History.jsx'
 
 const PER_MONTH = { weekly: 52 / 12, monthly: 1, yearly: 1 / 12 }
 
@@ -9,6 +10,30 @@ function Home({ user, onLogout }) {
   const [types, setTypes] = useState([])
   const [form, setForm] = useState(emptyForm)
   const [error, setError] = useState('')
+  const [openIds, setOpenIds] = useState(new Set())
+  const [historyVersion, setHistoryVersion] = useState(0)
+
+  function send(url, method, body) {
+    return fetch(url, {
+      method,
+      headers: { 'Content-Type': 'application/json', 'X-User-Id': String(user.id) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+  }
+
+  function afterChange() {
+    loadSubs()
+    setHistoryVersion((v) => v + 1)
+  }
+
+  function toggle(id) {
+    setOpenIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
 
   function loadSubs() {
     fetch(`/api/subscriptions?user_id=${user.id}`)
@@ -37,11 +62,7 @@ function Home({ user, onLogout }) {
   async function handleAdd(e) {
     e.preventDefault()
     setError('')
-    const res = await fetch('/api/subscriptions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...form, user_id: user.id }),
-    })
+    const res = await send('/api/subscriptions', 'POST', { ...form, user_id: user.id })
     if (!res.ok) {
       const data = await res.json()
       setError(Array.isArray(data.detail)
@@ -53,19 +74,20 @@ function Home({ user, onLogout }) {
     loadSubs()
   }
 
-  async function handleCancel(id) {
-    await fetch(`/api/subscriptions/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: 'cancelled' }),
-    })
-    loadSubs()
+  async function setStatus(id, status) {
+    await send(`/api/subscriptions/${id}`, 'PATCH', { status })
+    afterChange()
   }
 
   async function handleDelete(id) {
     if (!window.confirm('Usunąć tę subskrypcję?')) return
-    await fetch(`/api/subscriptions/${id}`, { method: 'DELETE' })
-    loadSubs()
+    await send(`/api/subscriptions/${id}`, 'DELETE')
+    setOpenIds((prev) => {
+      const next = new Set(prev)
+      next.delete(id)
+      return next
+    })
+    afterChange()
   }
 
   return (
@@ -93,19 +115,34 @@ function Home({ user, onLogout }) {
           </thead>
           <tbody>
             {subs.map((s) => (
-              <tr key={s.id}>
-                <td>{s.name}</td>
+              <Fragment key={s.id}>
+              <tr
+                className={`clickable${openIds.has(s.id) ? ' open' : ''}`}
+                onClick={() => toggle(s.id)}
+                title="Kliknij, aby zobaczyć historię zmian"
+              >
+                <td>{openIds.has(s.id) ? '▾' : '▸'} {s.name}</td>
                 <td>{Number(s.price).toFixed(2)} {s.currency}</td>
                 <td>{types.find((t) => t.name === s.type)?.label ?? s.type}</td>
                 <td>{s.renewal_date}</td>
                 <td>{s.status === 'active' ? 'aktywna' : 'anulowana'}</td>
-                <td className="actions">
-                  {s.status === 'active' && (
-                    <button className="link" onClick={() => handleCancel(s.id)}>Anuluj</button>
+                <td className="actions" onClick={(e) => e.stopPropagation()}>
+                  {s.status === 'active' ? (
+                    <button className="link" onClick={() => setStatus(s.id, 'cancelled')}>Anuluj</button>
+                  ) : (
+                    <button className="link" onClick={() => setStatus(s.id, 'active')}>Przywróć</button>
                   )}
                   <button className="link" onClick={() => handleDelete(s.id)}>Usuń</button>
                 </td>
               </tr>
+              {openIds.has(s.id) && (
+                <tr className="history-row">
+                  <td colSpan={6}>
+                    <History subId={s.id} version={historyVersion} types={types} />
+                  </td>
+                </tr>
+              )}
+              </Fragment>
             ))}
           </tbody>
         </table>
