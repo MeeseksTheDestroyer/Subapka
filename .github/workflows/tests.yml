@@ -1,0 +1,28 @@
+name: Testy backendu
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.list
+            backend/requirements-dev.list
+
+      - name: Instalacja zaleznosci
+        run: pip install -r requirements-dev.list
+
+      - name: Testy
+        run: pytest

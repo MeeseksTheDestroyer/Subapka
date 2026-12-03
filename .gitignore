@@ -3,3 +3,4 @@
 *__.pyc
 *__.pyd
 node_modules
+.pytest_cache/
