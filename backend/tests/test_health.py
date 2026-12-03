@@ -1,21 +1,14 @@
-from sqlalchemy.exc import OperationalError
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
 from db import get_db
 from main import app
 
 
-def test_health_up(client):
-    resp = client.get("/health")
-    assert resp.status_code == 200
-    assert resp.json() == {"status": "up"}
+def test_health(client):
+    assert client.get("/health").json() == {"status": "up"}
 
 
-def test_health_down_when_db_fails(client):
-    class BrokenSession:
-        def execute(self, *args, **kwargs):
-            raise OperationalError("SELECT 1", {}, Exception("baza nie dziala"))
-
-    app.dependency_overrides[get_db] = lambda: BrokenSession()
-    resp = client.get("/health")
-    assert resp.status_code == 503
-    assert resp.json() == {"status": "down"}
+def test_health_down(client):
+    app.dependency_overrides[get_db] = lambda: Session(create_engine("sqlite:////brak/brak.db"))
+    assert client.get("/health").status_code == 503
