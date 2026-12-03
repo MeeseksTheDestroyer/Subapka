@@ -13,6 +13,9 @@ services:
       PYTHONDONTWRITEBYTECODE: "1"
     volumes:
       - ./backend:/app
+    networks:
+      - frontend_net
+      - backend_net
     depends_on:
       db:
         condition: service_healthy
@@ -31,6 +34,8 @@ services:
     volumes:
       - ./frontend:/app
       - /app/node_modules
+    networks:
+      - frontend_net
     depends_on:
       backend:
         condition: service_healthy
@@ -45,11 +50,21 @@ services:
     volumes:
       - db_data:/var/lib/mysql
       - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks:
+      - backend_net
     healthcheck:
       test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
       interval: 10s
       timeout: 5s
       retries: 5
 
+networks:
+  frontend_net:
+    driver: bridge
+  backend_net:
+    driver: bridge
+    internal: true
+
 volumes:
   db_data:
+  
