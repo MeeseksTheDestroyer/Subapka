@@ -249,3 +249,23 @@ curl http://localhost:3000/api/subscriptions/2/history
 
 Na frontendzie kliknięcie w wiersz subskrypcji rozwija jej historię. Historia użytkowników, typów
 i wpisy po usunięciu subskrypcji są dostępne tylko przez API.
+
+## Testy
+
+Testy automatyczne endpointów backendu (pytest) są w `backend/tests/`. Nie potrzebują Dockera ani MariaDB: każdy test dostaje czystą bazę SQLite w pamięci z domyślnymi typami.
+
+Uruchomienie jedną komendą z katalogu głównego repozytorium:
+
+```bash
+cd backend && pip install -r requirements-dev.list && pytest
+```
+
+Testy uruchamiają się też automatycznie w GitHub Actions przy każdym pushu i pull requeście (`.github/workflows/tests.yml`).
+
+| Plik | Zakres |
+|---|---|
+| `test_health.py` | `/health`: baza działa (200) i nie działa (503) |
+| `test_users.py` | `/users` i `/users/login`: GET, POST, PUT, PATCH oraz błędy 400, 401, 404, 422 |
+| `test_types.py` | `/types`: GET, POST, PUT, PATCH oraz błędy 400, 404, 422 |
+| `test_subscriptions.py` | `/subscriptions`: GET z filtrami i sortowaniem, POST, PUT, PATCH, DELETE oraz błędy 400, 404, 422 |
+| `test_history.py` | `/{zasób}/{id}/history`: wpis historii po zmianie od klienta (`X-User-Id`), akcje `create`/`patch`/`update`/`cancel`/`restore`/`delete`, historia po usunięciu, brak wpisu przy nieudanej zmianie, ukrywanie haseł, błędy 400 i 404 |
