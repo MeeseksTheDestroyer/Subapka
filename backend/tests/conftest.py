@@ -8,12 +8,14 @@ for key, value in {
 }.items():
     os.environ.setdefault(key, value)
 
+import fakeredis
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from cache import get_redis
 from db import get_db
 from main import app
 from models import Base, SubscriptionType
@@ -53,12 +55,18 @@ def session_factory(engine):
 
 
 @pytest.fixture
-def client(session_factory):
+def redis_client():
+    return fakeredis.FakeRedis(server=fakeredis.FakeServer(), decode_responses=True)
+
+
+@pytest.fixture
+def client(session_factory, redis_client):
     def _get_test_db():
         with session_factory() as session:
             yield session
 
     app.dependency_overrides[get_db] = _get_test_db
+    app.dependency_overrides[get_redis] = lambda: redis_client
     with TestClient(app) as c:
         yield c
     app.dependency_overrides.clear()
