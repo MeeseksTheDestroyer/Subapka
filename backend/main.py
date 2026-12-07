@@ -5,12 +5,16 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from db import get_db
+from metrics import metrics_endpoint, metrics_middleware
 from users import router as users_router
 from sub_types import router as types_router
 from subs import router as subs_router
 
 
 app = FastAPI()
+
+app.middleware("http")(metrics_middleware)
+app.add_api_route("/metrics", metrics_endpoint, include_in_schema=False)
 
 app.include_router(users_router)
 app.include_router(types_router)

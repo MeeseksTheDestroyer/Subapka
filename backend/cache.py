@@ -3,6 +3,8 @@ import os
 
 import redis
 
+from metrics import CACHE
+
 REDIS_URL = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
 CACHE_TTL = 300
 
@@ -58,6 +60,9 @@ def cached(r: redis.Redis, key: str, load):
     value = cache_get(r, key)
 
     if value is None:
+        CACHE.labels("miss").inc()
         value = load()
         cache_set(r, key, value)
+    else:
+        CACHE.labels("hit").inc()
     return value

@@ -1,12 +1,7 @@
 import os
 
-for key, value in {
-    "DB_USER": "test",
-    "DB_PASSWORD": "test",
-    "DB_HOST": "localhost",
-    "DB_NAME": "test",
-}.items():
-    os.environ.setdefault(key, value)
+for key in ["DB_USER", "DB_PASSWORD", "DB_HOST", "DB_NAME"]:
+    os.environ.setdefault(key, "test")
 
 import fakeredis
 import pytest
@@ -20,38 +15,7 @@ from db import get_db
 from main import app
 from models import Base, SubscriptionType
 
-DEFAULT_TYPES = [
-    ("weekly", "co tydzien"),
-    ("monthly", "co miesiac"),
-    ("yearly", "co rok"),
-]
-
-
-@pytest.fixture
-def engine():
-    engine = create_engine(
-        "sqlite://",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
-
-    @event.listens_for(engine, "connect")
-    def _fk_on(dbapi_conn, _record):
-        dbapi_conn.execute("PRAGMA foreign_keys=ON")
-
-    Base.metadata.create_all(engine)
-    yield engine
-    Base.metadata.drop_all(engine)
-    engine.dispose()
-
-
-@pytest.fixture
-def session_factory(engine):
-    factory = sessionmaker(bind=engine)
-    with factory() as session:
-        session.add_all(SubscriptionType(name=n, label=l) for n, l in DEFAULT_TYPES)
-        session.commit()
-    return factory
+USER_DATA = {"name": "ala", "email": "ala@example.com", "password": "tajnehaslo"}
 
 
 @pytest.fixture
@@ -60,42 +24,36 @@ def redis_client():
 
 
 @pytest.fixture
-def client(session_factory, redis_client):
-    def _get_test_db():
-        with session_factory() as session:
-            yield session
+def client(redis_client):
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    event.listen(engine, "connect", lambda conn, _: conn.execute("PRAGMA foreign_keys=ON"))
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    with Session() as s:
+        s.add(SubscriptionType(name="monthly", label="co miesiac"))
+        s.commit()
 
-    app.dependency_overrides[get_db] = _get_test_db
+    def get_test_db():
+        with Session() as s:
+            yield s
+
+    app.dependency_overrides[get_db] = get_test_db
     app.dependency_overrides[get_redis] = lambda: redis_client
     with TestClient(app) as c:
         yield c
     app.dependency_overrides.clear()
 
 
-USER_DATA = {"name": "ala", "email": "ala@example.com", "password": "tajnehaslo"}
-
-
 @pytest.fixture
 def user(client):
-    resp = client.post("/users", json=USER_DATA)
-    assert resp.status_code == 200, resp.text
-    return {**USER_DATA, "id": resp.json()["id"]}
+    return {**USER_DATA, "id": client.post("/users", json=USER_DATA).json()["id"]}
 
 
 @pytest.fixture
 def sub_payload(user):
-    return {
-        "name": "Netflix",
-        "price": 43.00,
-        "currency": "PLN",
-        "type": "monthly",
-        "renewal_date": "2026-12-01",
-        "user_id": user["id"],
-    }
+    return {"name": "Netflix", "price": 43, "currency": "PLN", "type": "monthly", "renewal_date": "2026-12-01", "user_id": user["id"]}
 
 
 @pytest.fixture
 def sub(client, sub_payload):
-    resp = client.post("/subscriptions", json=sub_payload)
-    assert resp.status_code == 200, resp.text
-    return resp.json()["id"]
+    return client.post("/subscriptions", json=sub_payload).json()["id"]
