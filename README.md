@@ -297,3 +297,27 @@ Testy uruchamiają się też automatycznie w GitHub Actions przy każdym pushu i
 | `test_subscriptions.py` | `/subscriptions`: GET z filtrami i sortowaniem, POST, PUT, PATCH, DELETE oraz błędy 400, 404, 422 |
 | `test_cache.py` | Redis: odczyt z cache, identyczna odpowiedź z cache i z bazy, TTL, czyszczenie cache po POST/PUT/PATCH/DELETE dla wszystkich zasobów, brak cache dla 404 i haseł, działanie API bez Redisa |
 | `test_history.py` | `/{zasób}/{id}/history`: wpis historii po zmianie od klienta (`X-User-Id`), akcje `create`/`patch`/`update`/`cancel`/`restore`/`delete`, historia po usunięciu, brak wpisu przy nieudanej zmianie, ukrywanie haseł, błędy 400 i 404 |
+
+## Monitoring: Prometheus + Grafana
+
+| Usługa | Adres | Opis |
+|---|---|---|
+| Backend `/metrics` | `http://backend:2137/metrics` (sieć `monitoring_net`) | metryki w formacie Prometheusa |
+| Prometheus | http://localhost:9090 | zbiera metryki z backendu co 5 s (`Status → Targets`) |
+| Grafana | http://localhost:3001 | login z `GRAFANA_USER` / `GRAFANA_PASSWORD` w `.env`, dashboard **Subapka** |
+
+Metryki backendu:
+
+| Metryka | Typ | Etykiety | Opis |
+|---|---|---|---|
+| `subapka_http_requests_total` | counter | `method`, `path`, `status` | liczba zapytań HTTP |
+| `subapka_http_request_duration_seconds` | histogram | `method`, `path` | czas obsługi zapytania |
+| `subapka_cache_requests_total` | counter | `result` (`hit` / `miss`) | odczyty z cache Redis |
+
+`path` to szablon ścieżki (np. `/users/{id}`), a nie konkretny adres, żeby liczba serii nie rosła z każdym id.
+
+Dashboard (konfiguracja w `monitoring/`, wczytywana automatycznie przy starcie Grafany):
+- zapytania API na sekundę (według metody i ścieżki),
+- czas odpowiedzi API p95,
+- trafienia / chybienia cache Redis na sekundę,
+- skuteczność cache (hit ratio z ostatnich 5 min).
