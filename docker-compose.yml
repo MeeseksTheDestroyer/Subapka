@@ -17,6 +17,7 @@ services:
     networks:
       - frontend_net
       - backend_net
+      - monitoring_net
     depends_on:
       db:
         condition: service_healthy
@@ -73,14 +74,47 @@ services:
       timeout: 3s
       retries: 5
 
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    networks:
+      - monitoring_net
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    ports:
+      - "3001:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_USER}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD}
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    networks:
+      - monitoring_net
+    depends_on:
+      - prometheus
+
 networks:
   frontend_net:
     driver: bridge
   backend_net:
     driver: bridge
     internal: true
+  monitoring_net:
+    driver: bridge
 
 volumes:
   db_data:
   redis_data:
+  prometheus_data:
+  grafana_data:
 
