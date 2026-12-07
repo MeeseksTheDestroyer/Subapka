@@ -3,15 +3,23 @@ from datetime import datetime
 import bcrypt
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
+from redis import Redis
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from cache import cache_delete, cached, get_redis
 from db import get_db
 from history import HIDDEN, created, diff, get_actor, get_history, log_change, snapshot
 from models import User
 
 RESOURCE = "users"
+LIST_KEY = "users:list"
+
+
+def _item_key(id: int) -> str:
+    return f"users:item:{id}"
+
 
 EMAIL_PATTERN = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
 
@@ -57,20 +65,27 @@ def check_password(password: str, hashed: str) -> bool:
 router = APIRouter(prefix="/users", tags=["users"])
 
 @router.get("")
-def get_users(db: Session = Depends(get_db)):
-    users = db.scalars(select(User).order_by(User.id)).all()
-    return {"items": [UserOut.model_validate(user) for user in users]}
+def get_users(db: Session = Depends(get_db), r: Redis = Depends(get_redis)):
+    def load():
+        users = db.scalars(select(User).order_by(User.id)).all()
+        return {"items": [UserOut.model_validate(user).model_dump(mode="json") for user in users]}
+
+    return cached(r, LIST_KEY, load)
 
 @router.get("/{id}/history")
 def get_user_history(id: int, db: Session = Depends(get_db)):
     return get_history(db, RESOURCE, id, record_exists=db.get(User, id) is not None)
 
 @router.get("/{id}")
-def get_user(id: int, db: Session = Depends(get_db)):
-    return {"items": UserOut.model_validate(_get_user_or_404(db, id))}
+def get_user(id: int, db: Session = Depends(get_db), r: Redis = Depends(get_redis)):
+    def load():
+        return {"items": UserOut.model_validate(_get_user_or_404(db, id)).model_dump(mode="json")}
+
+    return cached(r, _item_key(id), load)
 
 @router.post("")
-def create_user(user: UserCreate, db: Session = Depends(get_db), actor: int | None = Depends(get_actor)):
+def create_user(user: UserCreate, db: Session = Depends(get_db), actor: int | None = Depends(get_actor),
+                r: Redis = Depends(get_redis)):
     data = user.model_dump()
     data["password"] = hash_password(data["password"])
     new_user = User(**data)
@@ -85,12 +100,14 @@ def create_user(user: UserCreate, db: Session = Depends(get_db), actor: int | No
         print(f"Error creating user: {e.orig}")
         raise HTTPException(status_code=400, detail="Uzytkownik z takim emailem juz istnieje")
 
+    cache_delete(r, LIST_KEY)
     return {"ok": True, "id": new_user.id}
 
 
 @router.post("/login")
 def login(data: UserLogin, db: Session = Depends(get_db)):
     user = db.scalar(select(User).where(User.email == data.email))
+    
     if user is None or not check_password(data.password, user.password):
         raise HTTPException(status_code=401, detail="Zly email albo haslo")
     return {"ok": True, "user": UserOut.model_validate(user)}
@@ -103,7 +120,7 @@ def _get_user_or_404(db: Session, id: int) -> User:
     return user
 
 
-def _update_user(id: int, fields: dict, db: Session, actor: int | None, action: str):
+def _update_user(id: int, fields: dict, db: Session, actor: int | None, action: str, r: Redis):
     if not fields:
         raise HTTPException(status_code=400, detail="Brak pol do aktualizacji")
 
@@ -127,14 +144,17 @@ def _update_user(id: int, fields: dict, db: Session, actor: int | None, action: 
         print(f"Error updating user: {e.orig}")
         raise HTTPException(status_code=400, detail="Uzytkownik z takim emailem lub nazwa juz istnieje")
 
+    cache_delete(r, LIST_KEY, _item_key(id))
     return {"items": UserOut.model_validate(user)}
 
 
 @router.put("/{id}")
-def replace_user(id: int, user: UserUpdate, db: Session = Depends(get_db), actor: int | None = Depends(get_actor)):
-    return _update_user(id, user.model_dump(), db, actor, "update")
+def replace_user(id: int, user: UserUpdate, db: Session = Depends(get_db), actor: int | None = Depends(get_actor),
+                 r: Redis = Depends(get_redis)):
+    return _update_user(id, user.model_dump(), db, actor, "update", r)
 
 
 @router.patch("/{id}")
-def update_user(id: int, user: UserPatch, db: Session = Depends(get_db), actor: int | None = Depends(get_actor)):
-    return _update_user(id, user.model_dump(exclude_unset=True, exclude_none=True), db, actor, "patch")
+def update_user(id: int, user: UserPatch, db: Session = Depends(get_db), actor: int | None = Depends(get_actor),
+                r: Redis = Depends(get_redis)):
+    return _update_user(id, user.model_dump(exclude_unset=True, exclude_none=True), db, actor, "patch", r)

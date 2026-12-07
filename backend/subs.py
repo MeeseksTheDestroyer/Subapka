@@ -4,10 +4,12 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
+from redis import Redis
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from cache import cache_delete, cache_delete_prefix, cached, get_redis
 from db import get_db
 from history import created, deleted, diff, get_actor, get_history, log_change, snapshot
 from models import Subscription
@@ -18,6 +20,23 @@ Status = Literal["active", "cancelled"]
 
 RESOURCE = "subscriptions"
 FIELDS = ["name", "price", "currency", "type", "renewal_date", "user_id", "status"]
+
+LIST_PREFIX = "subs:list:"
+
+
+def _list_key(user_id: int | None, status: str | None) -> str:
+    return f"{LIST_PREFIX}user={user_id if user_id is not None else 'all'}:status={status or 'all'}"
+
+
+def _item_key(sub_id: int) -> str:
+    return f"subs:item:{sub_id}"
+
+
+def _invalidate(r: Redis, sub_id: int | None = None):
+    # Lista ma osobny klucz dla kazdej kombinacji filtrow, wiec czyscimy wszystkie.
+    cache_delete_prefix(r, LIST_PREFIX)
+    if sub_id is not None:
+        cache_delete(r, _item_key(sub_id))
 
 
 class SubCreate(BaseModel):
@@ -64,16 +83,20 @@ class SubOut(BaseModel):
 
 
 @router.get("")
-def get_subs(user_id: int | None = None, status: Status | None = None, db: Session = Depends(get_db)):
-    query = select(Subscription)
-    if user_id is not None:
-        query = query.where(Subscription.user_id == user_id)
-    if status is not None:
-        query = query.where(Subscription.status == status)
-    query = query.order_by(Subscription.renewal_date, Subscription.id)
+def get_subs(user_id: int | None = None, status: Status | None = None, db: Session = Depends(get_db),
+             r: Redis = Depends(get_redis)):
+    def load():
+        query = select(Subscription)
+        if user_id is not None:
+            query = query.where(Subscription.user_id == user_id)
+        if status is not None:
+            query = query.where(Subscription.status == status)
+        query = query.order_by(Subscription.renewal_date, Subscription.id)
 
-    subs = db.scalars(query).all()
-    return {"items": [SubOut.model_validate(sub) for sub in subs]}
+        subs = db.scalars(query).all()
+        return {"items": [SubOut.model_validate(sub).model_dump(mode="json") for sub in subs]}
+
+    return cached(r, _list_key(user_id, status), load)
 
 
 @router.get("/{sub_id}/history")
@@ -82,12 +105,16 @@ def get_sub_history(sub_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/{sub_id}")
-def get_sub(sub_id: int, db: Session = Depends(get_db)):
-    return {"items": SubOut.model_validate(_get_sub_or_404(db, sub_id))}
+def get_sub(sub_id: int, db: Session = Depends(get_db), r: Redis = Depends(get_redis)):
+    def load():
+        return {"items": SubOut.model_validate(_get_sub_or_404(db, sub_id)).model_dump(mode="json")}
+
+    return cached(r, _item_key(sub_id), load)
 
 
 @router.post("")
-def create_sub(sub: SubCreate, db: Session = Depends(get_db), actor: int | None = Depends(get_actor)):
+def create_sub(sub: SubCreate, db: Session = Depends(get_db), actor: int | None = Depends(get_actor),
+               r: Redis = Depends(get_redis)):
     data = sub.model_dump()
     new_sub = Subscription(**data)
     db.add(new_sub)
@@ -100,6 +127,7 @@ def create_sub(sub: SubCreate, db: Session = Depends(get_db), actor: int | None 
         print(f"Error creating subscription: {e.orig}")
         raise HTTPException(status_code=400, detail="Nieznany typ subskrypcji albo użytkownik")
 
+    _invalidate(r)
     return {"ok": True, "id": new_sub.id}
 
 def _get_sub_or_404(db: Session, sub_id: int) -> Subscription:
@@ -115,7 +143,7 @@ def _action_for(method_action: str, changes: dict) -> str:
     return method_action
 
 
-def _update_sub(sub_id: int, fields: dict, db: Session, actor: int | None, method_action: str):
+def _update_sub(sub_id: int, fields: dict, db: Session, actor: int | None, method_action: str, r: Redis):
     if not fields:
         raise HTTPException(status_code=400, detail="Brak pól do aktualizacji")
 
@@ -132,9 +160,10 @@ def _update_sub(sub_id: int, fields: dict, db: Session, actor: int | None, metho
         print(f"Error updating subscription: {e.orig}")
         raise HTTPException(status_code=400, detail="Nieznany typ subskrypcji albo użytkownik")
 
+    _invalidate(r, sub_id)
     return {"items": SubOut.model_validate(sub)}
 
-def _delete_sub(sub_id: int, db: Session, actor: int | None):
+def _delete_sub(sub_id: int, db: Session, actor: int | None, r: Redis):
     sub = _get_sub_or_404(db, sub_id)
     out = SubOut.model_validate(sub)
 
@@ -146,17 +175,22 @@ def _delete_sub(sub_id: int, db: Session, actor: int | None):
         db.rollback()
         print(f"Error deleting subscription: {e.orig}")
         raise HTTPException(status_code=400, detail="Nie można usunąć subskrypcji")
+
+    _invalidate(r, sub_id)
     return {"items": out}
 
 @router.put("/{sub_id}")
-def replace_sub(sub_id: int, sub: SubUpdate, db: Session = Depends(get_db), actor: int | None = Depends(get_actor)):
-    return _update_sub(sub_id, sub.model_dump(), db, actor, "update")
+def replace_sub(sub_id: int, sub: SubUpdate, db: Session = Depends(get_db), actor: int | None = Depends(get_actor),
+                r: Redis = Depends(get_redis)):
+    return _update_sub(sub_id, sub.model_dump(), db, actor, "update", r)
 
 
 @router.patch("/{sub_id}")
-def update_sub(sub_id: int, sub: SubPatch, db: Session = Depends(get_db), actor: int | None = Depends(get_actor)):
-    return _update_sub(sub_id, sub.model_dump(exclude_unset=True, exclude_none=True), db, actor, "patch")
+def update_sub(sub_id: int, sub: SubPatch, db: Session = Depends(get_db), actor: int | None = Depends(get_actor),
+               r: Redis = Depends(get_redis)):
+    return _update_sub(sub_id, sub.model_dump(exclude_unset=True, exclude_none=True), db, actor, "patch", r)
 
 @router.delete("/{sub_id}")
-def delete_sub(sub_id: int, db: Session = Depends(get_db), actor: int | None = Depends(get_actor)):
-    return _delete_sub(sub_id, db, actor)
+def delete_sub(sub_id: int, db: Session = Depends(get_db), actor: int | None = Depends(get_actor),
+               r: Redis = Depends(get_redis)):
+    return _delete_sub(sub_id, db, actor, r)
