@@ -250,9 +250,36 @@ curl http://localhost:3000/api/subscriptions/2/history
 Na frontendzie kliknięcie w wiersz subskrypcji rozwija jej historię. Historia użytkowników, typów
 i wpisy po usunięciu subskrypcji są dostępne tylko przez API.
 
+## Cache (Redis)
+
+Odpowiedzi endpointów GET są trzymane w Redisie (serwis `redis` w `docker-compose.yml`, backend łączy się przez `REDIS_URL`). Pierwszy GET czyta z bazy i zapisuje wynik w Redisie, kolejne dostają go z Redisa. Wpis wygasa po 5 minutach (`CACHE_TTL` w `backend/cache.py`).
+
+| Endpoint | Klucz w Redisie | Czyszczony przy |
+|---|---|---|
+| GET `/users` | `users:list` | POST, PUT, PATCH `/users` |
+| GET `/users/{id}` | `users:item:{id}` | PUT, PATCH `/users/{id}` |
+| GET `/types` | `types:list` | POST, PUT, PATCH `/types` |
+| GET `/types/{name}` | `types:item:{name}` | PUT, PATCH `/types/{name}` |
+| GET `/subscriptions` (z filtrami) | `subs:list:user={user_id}:status={status}` | POST, PUT, PATCH, DELETE `/subscriptions` |
+| GET `/subscriptions/{id}` | `subs:item:{id}` | PUT, PATCH, DELETE `/subscriptions/{id}` |
+
+- Cache jest czyszczony dopiero po udanym zapisie do bazy, więc kolejny GET pokazuje już nowe dane.
+- Każda kombinacja filtrów `/subscriptions` ma osobny klucz. Zmiana dowolnej subskrypcji czyści wszystkie klucze `subs:list:*`.
+- Odpowiedzi 404 i historia zmian (`/{zasób}/{id}/history`) nie są cache'owane. Hasła nie trafiają do Redisa.
+- Gdy Redis nie działa, API dalej działa i czyta prosto z bazy. Błąd Redisa jest tylko wypisywany w logach backendu (`Redis niedostepny ...`).
+
+Podgląd zawartości cache:
+
+```bash
+docker compose exec redis redis-cli KEYS "*"
+docker compose exec redis redis-cli GET types:list
+```
+
+Po zmianie zależności trzeba przebudować obraz backendu: `docker compose up --build`.
+
 ## Testy
 
-Testy automatyczne endpointów backendu (pytest) są w `backend/tests/`. Nie potrzebują Dockera ani MariaDB: każdy test dostaje czystą bazę SQLite w pamięci z domyślnymi typami.
+Testy automatyczne endpointów backendu (pytest) są w `backend/tests/`. Nie potrzebują Dockera, MariaDB ani Redisa: każdy test dostaje czystą bazę SQLite w pamięci z domyślnymi typami i pusty Redis w pamięci (`fakeredis`).
 
 Uruchomienie jedną komendą z katalogu głównego repozytorium:
 
@@ -268,4 +295,5 @@ Testy uruchamiają się też automatycznie w GitHub Actions przy każdym pushu i
 | `test_users.py` | `/users` i `/users/login`: GET, POST, PUT, PATCH oraz błędy 400, 401, 404, 422 |
 | `test_types.py` | `/types`: GET, POST, PUT, PATCH oraz błędy 400, 404, 422 |
 | `test_subscriptions.py` | `/subscriptions`: GET z filtrami i sortowaniem, POST, PUT, PATCH, DELETE oraz błędy 400, 404, 422 |
+| `test_cache.py` | Redis: odczyt z cache, identyczna odpowiedź z cache i z bazy, TTL, czyszczenie cache po POST/PUT/PATCH/DELETE dla wszystkich zasobów, brak cache dla 404 i haseł, działanie API bez Redisa |
 | `test_history.py` | `/{zasób}/{id}/history`: wpis historii po zmianie od klienta (`X-User-Id`), akcje `create`/`patch`/`update`/`cancel`/`restore`/`delete`, historia po usunięciu, brak wpisu przy nieudanej zmianie, ukrywanie haseł, błędy 400 i 404 |
