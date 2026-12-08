@@ -328,7 +328,7 @@ Część kodu została wygenerowana przy pomocy AI , a następnie przejrzana i z
 
 | Funkcja | Pliki wygenerowane przez AI |
 |---|---|
-| Frontend | cały katalog `frontend/` (React + Vite), w tym logowanie, lista subskrypcji, widok historii zmian i style |
-| Baza danych | wszystkie `INSERT`-y w `db/init.sql` (dane startowe: typy, użytkownik, subskrypcje oraz wpisy historii); tabela `history` |
+| Frontend | `frontend/` (React + Vite), w tym logowanie, lista subskrypcji, widok historii zmian i style |
+| Baza danych | `INSERT`y w `db/init.sql` (dane startowe: typy, użytkownik, subskrypcje oraz wpisy historii)`|
 | Testy | większość testów w `backend/tests/` |
 | Dokumentacja | sekcje „Historia zmian” i „Monitoring” |
