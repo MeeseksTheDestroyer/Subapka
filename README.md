@@ -321,3 +321,14 @@ Dashboard (konfiguracja w `monitoring/`, wczytywana automatycznie przy starcie G
 - czas odpowiedzi API p95,
 - trafienia / chybienia cache Redis na sekundę,
 - skuteczność cache (hit ratio z ostatnich 5 min).
+
+## Wykorzystanie AI
+
+Część kodu została wygenerowana przy pomocy AI , a następnie przejrzana i zintegrowana przez autorów.
+
+| Funkcja | Pliki wygenerowane przez AI |
+|---|---|
+| Frontend | cały katalog `frontend/` (React + Vite), w tym logowanie, lista subskrypcji, widok historii zmian i style |
+| Baza danych | wszystkie `INSERT`-y w `db/init.sql` (dane startowe: typy, użytkownik, subskrypcje oraz wpisy historii); tabela `history` |
+| Testy | większość testów w `backend/tests/` |
+| Dokumentacja | sekcje „Historia zmian” i „Monitoring” |
