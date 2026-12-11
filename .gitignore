@@ -1,6 +1,5 @@
 .env
-*__pycache__
-*__.pyc
-*__.pyd
+__pycache__/
+*.py[cod]
 node_modules
 .pytest_cache/
