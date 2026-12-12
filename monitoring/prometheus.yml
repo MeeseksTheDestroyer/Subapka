@@ -3,6 +3,6 @@ global:
 
 scrape_configs:
   - job_name: subapka-backend
-    metrics_path: /metrics
+    metrics_path: /metrics #deafultowo tez jest /metrics, ale dla jasnoci zostawiamy
     static_configs:
       - targets: ["backend:2137"]

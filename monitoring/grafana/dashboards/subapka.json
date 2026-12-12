@@ -15,7 +15,7 @@
     {
       "id": 1,
       "type": "timeseries",
-      "title": "Zapytania API na sekundę",
+      "title": "Liczba zapytań API (bez /health)",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -28,7 +28,7 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "reqps"
+          "unit": "short"
         },
         "overrides": []
       },
@@ -48,7 +48,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (method, path) (rate(subapka_http_requests_total[1m]))",
+          "expr": "sum by (method, path) (subapka_http_requests_total{path!=\"/health\"})",
           "legendFormat": "{{method}} {{path}}"
         }
       ]
@@ -96,32 +96,34 @@
     },
     {
       "id": 3,
-      "type": "timeseries",
-      "title": "Cache Redis: trafienia i chybienia na sekundę",
+      "type": "stat",
+      "title": "Cache Redis: liczba hitów i missów",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 0,
+        "x": 8,
         "y": 8,
-        "w": 12,
+        "w": 8,
         "h": 8
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "ops"
+          "unit": "short"
         },
         "overrides": []
       },
       "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
         },
-        "tooltip": {
-          "mode": "multi"
-        }
+        "colorMode": "none",
+        "graphMode": "none"
       },
       "targets": [
         {
@@ -130,7 +132,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (result) (rate(subapka_cache_requests_total[1m]))",
+          "expr": "sum by (result) (subapka_cache_requests_total)",
           "legendFormat": "{{result}}"
         }
       ]
@@ -144,9 +146,9 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 12,
+        "x": 16,
         "y": 8,
-        "w": 12,
+        "w": 8,
         "h": 8
       },
       "fieldConfig": {
@@ -193,6 +195,48 @@
             "uid": "prometheus"
           },
           "expr": "sum(rate(subapka_cache_requests_total{result=\"hit\"}[5m])) / sum(rate(subapka_cache_requests_total[5m]))"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Liczba zapytań /health",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(subapka_http_requests_total{path=\"/health\"})"
         }
       ]
     }
