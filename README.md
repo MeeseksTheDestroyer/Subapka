@@ -2,6 +2,21 @@
 App for managing subscriptions
 Version 1.0
 
+## Uruchomienie: dev i prod
+
+```bash
+cp .env.example .env
+```
+
+| Tryb | Komenda | Co się dzieje |
+|---|---|---|
+| dev (domyślny) | `docker compose up --build` | `docker-compose.yml` + automatycznie `docker-compose.override.yml`: kod podmontowany z dysku, backend z `--reload`, frontend na serwerze Vite (hot reload) |
+| prod | `docker compose -f docker-compose.yml up --build` | tylko `docker-compose.yml`: kod wbudowany w obrazy, backend bez `--reload`, frontend zbudowany (`vite build`) i serwowany przez nginx |
+
+W obu trybach aplikacja jest pod http://localhost:3000, a zapytania `/api/...` trafiają do backendu
+(w dev przez proxy Vite, w prod przez nginx, `frontend/nginx.conf`). W prod `/api/metrics` jest z zewnątrz zablokowane (404),
+Prometheus czyta metryki bezpośrednio z backendu w sieci `monitoring_net`.
+
 ## API
 
 ### Format wymiany danych
@@ -305,6 +320,8 @@ Testy uruchamiają się też automatycznie w GitHub Actions przy każdym pushu i
 | Backend `/metrics` | `http://backend:2137/metrics` (sieć `monitoring_net`) | metryki w formacie Prometheusa |
 | Prometheus | http://localhost:9090 | zbiera metryki z backendu co 5 s (`Status → Targets`) |
 | Grafana | http://localhost:3001 | login z `GRAFANA_USER` / `GRAFANA_PASSWORD` w `.env`, dashboard **Subapka** |
+
+Porty Prometheusa i Grafany są wystawione tylko na `127.0.0.1`, więc są dostępne wyłącznie z tego komputera.
 
 Metryki backendu:
 

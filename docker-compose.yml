@@ -1,18 +1,13 @@
 services:
   backend:
     build: ./backend
-    command: uvicorn main:app --host 0.0.0.0 --port 2137 --reload
     environment:
       DB_HOST: db
       DB_PORT: 3306
       DB_USER: ${DB_USER}
       DB_PASSWORD: ${DB_PASSWORD}
       DB_NAME: ${DB_NAME}
-      WATCHFILES_FORCE_POLLING: "true"
-      PYTHONDONTWRITEBYTECODE: "1"
       REDIS_URL: redis://redis:6379/0
-    volumes:
-      - ./backend:/app
     networks:
       - frontend_net
       - backend_net
@@ -32,11 +27,6 @@ services:
     build: ./frontend
     ports:
       - "3000:3000"
-    environment:
-      BACKEND_URL: http://backend:2137
-    volumes:
-      - ./frontend:/app
-      - /app/node_modules
     networks:
       - frontend_net
     depends_on:
@@ -78,7 +68,7 @@ services:
     image: prom/prometheus:v3.5.0
     profiles: ["monitoring"]
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus_data:/prometheus
@@ -89,10 +79,10 @@ services:
         condition: service_healthy
 
   grafana:
-    image: grafana/grafana:12.1.0
+    image: grafana/grafana:12.2.0
     profiles: ["monitoring"]
     ports:
-      - "3001:3000"
+      - "127.0.0.1:3001:3000"
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_USER}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD}
