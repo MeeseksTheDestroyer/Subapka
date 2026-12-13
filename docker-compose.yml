@@ -12,6 +12,7 @@ services:
       WATCHFILES_FORCE_POLLING: "true"
       PYTHONDONTWRITEBYTECODE: "1"
       REDIS_URL: redis://redis:6379/0
+      WORKER_URL: tcp://worker:5555
     volumes:
       - ./backend:/app
     networks:
@@ -74,6 +75,12 @@ services:
       timeout: 3s
       retries: 5
 
+  worker:
+    build: ./worker
+    networks:
+      - backend_net
+    restart: unless-stopped
+
   prometheus:
     image: prom/prometheus:v3.5.0
     ports:
@@ -102,7 +109,7 @@ services:
       - monitoring_net
     depends_on:
       - prometheus
-
+      
 networks:
   frontend_net:
     driver: bridge

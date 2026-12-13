@@ -23,6 +23,13 @@ def redis_client():
     return fakeredis.FakeRedis(server=fakeredis.FakeServer(), decode_responses=True)
 
 
+@pytest.fixture(autouse=True)
+def sent_tasks(monkeypatch):
+    tasks = []
+    monkeypatch.setattr("subs.send_task", tasks.append)
+    return tasks
+
+
 @pytest.fixture
 def client(redis_client):
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)

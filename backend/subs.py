@@ -11,8 +11,9 @@ from sqlalchemy.orm import Session
 
 from cache import cache_delete, cache_delete_prefix, cached, get_redis
 from db import get_db
+from events import send_task
 from history import created, deleted, diff, get_actor, get_history, log_change, snapshot
-from models import Subscription
+from models import Subscription, User
 
 router = APIRouter(prefix="/subscriptions", tags=["subscriptions"])
 
@@ -32,8 +33,12 @@ def _item_key(sub_id: int) -> str:
     return f"subs:item:{sub_id}"
 
 
+def _queue_mail(db: Session, kind: str, sub: dict):
+    user = db.get(User, sub["user_id"])
+    send_task({"kind": kind, "to": user.email, "user_name": user.name, "subscription": sub})
+
+
 def _invalidate(r: Redis, sub_id: int | None = None):
-    # Lista ma osobny klucz dla kazdej kombinacji filtrow, wiec czyscimy wszystkie.
     cache_delete_prefix(r, LIST_PREFIX)
     if sub_id is not None:
         cache_delete(r, _item_key(sub_id))
@@ -128,6 +133,7 @@ def create_sub(sub: SubCreate, db: Session = Depends(get_db), actor: int | None 
         raise HTTPException(status_code=400, detail="Nieznany typ subskrypcji albo użytkownik")
 
     _invalidate(r)
+    _queue_mail(db, "subscription_created", SubOut.model_validate(new_sub).model_dump(mode="json"))
     return {"ok": True, "id": new_sub.id}
 
 def _get_sub_or_404(db: Session, sub_id: int) -> Subscription:
@@ -177,6 +183,7 @@ def _delete_sub(sub_id: int, db: Session, actor: int | None, r: Redis):
         raise HTTPException(status_code=400, detail="Nie można usunąć subskrypcji")
 
     _invalidate(r, sub_id)
+    _queue_mail(db, "subscription_deleted", out.model_dump(mode="json"))
     return {"items": out}
 
 @router.put("/{sub_id}")
