@@ -5,3 +5,4 @@ SQLAlchemy==2.0.57
 bcrypt==4.2.1
 redis==8.1.0
 prometheus-client==0.21.1
+pyzmq==27.3.0

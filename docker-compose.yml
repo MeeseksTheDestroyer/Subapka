@@ -8,6 +8,9 @@ services:
       DB_PASSWORD: ${DB_PASSWORD}
       DB_NAME: ${DB_NAME}
       REDIS_URL: redis://redis:6379/0
+      WORKER_URL: tcp://worker:5555
+    volumes:
+      - ./backend:/app
     networks:
       - frontend_net
       - backend_net
@@ -64,6 +67,12 @@ services:
       timeout: 3s
       retries: 5
 
+  worker:
+    build: ./worker
+    networks:
+      - backend_net
+    restart: unless-stopped
+
   prometheus:
     image: prom/prometheus:v3.5.0
     profiles: ["monitoring"]
@@ -94,7 +103,7 @@ services:
       - monitoring_net
     depends_on:
       - prometheus
-
+      
 networks:
   frontend_net:
     driver: bridge

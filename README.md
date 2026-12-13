@@ -292,6 +292,19 @@ docker compose exec redis redis-cli GET types:list
 
 Po zmianie zależności trzeba przebudować obraz backendu: `docker compose up --build`.
 
+## Kolejka zadań: ZeroMQ + worker
+
+Po dodaniu albo usunięciu subskrypcji użytkownik dostaje maila z potwierdzeniem. Backend nie wysyła go sam, tylko zleca to workerowi przez kolejkę ZeroMQ:
+
+1. Frontend wysyła `POST /api/subscriptions` albo `DELETE /api/subscriptions/{id}`.
+2. Backend zapisuje zmianę w bazie, wrzuca zadanie do kolejki (gniazdo `PUSH`, `backend/events.py`) i **od razu** odpowiada, nie czekając na wysyłkę maila.
+3. Worker (`worker/worker.py`, gniazdo `PULL` na `tcp://worker:5555`) odbiera zadania po kolei, gdy ma wolną chwilę, i „wysyła” maila, czyli wypisuje go w logach. Wysyłka trwa celowo 2 s, żeby było widać, że API na nią nie czeka.
+
+Zadanie zawiera rodzaj (`subscription_created` / `subscription_deleted`), adres e-mail i imię właściciela oraz dane subskrypcji. PUT, PATCH i nieudane zmiany (400/404/422) nie wysyłają maila.
+
+Gdy worker nie działa, API działa normalnie, a ZeroMQ trzyma zadania w pamięci backendu i dostarcza je, gdy worker wstanie. Restart backendu w tym czasie gubi niewysłane zadania, bo ZeroMQ nie zapisuje ich na dysku.
+
+
 ## Testy
 
 Testy automatyczne endpointów backendu (pytest) są w `backend/tests/`. Nie potrzebują Dockera, MariaDB ani Redisa: każdy test dostaje czystą bazę SQLite w pamięci z domyślnymi typami i pusty Redis w pamięci (`fakeredis`).
@@ -310,7 +323,6 @@ Testy uruchamiają się też automatycznie w GitHub Actions przy każdym pushu i
 | `test_users.py` | `/users` i `/users/login`: GET, POST, PUT, PATCH oraz błędy 400, 401, 404, 422 |
 | `test_types.py` | `/types`: GET, POST, PUT, PATCH oraz błędy 400, 404, 422 |
 | `test_subscriptions.py` | `/subscriptions`: GET z filtrami i sortowaniem, POST, PUT, PATCH, DELETE oraz błędy 400, 404, 422 |
-| `test_cache.py` | Redis: odczyt z cache, identyczna odpowiedź z cache i z bazy, TTL, czyszczenie cache po POST/PUT/PATCH/DELETE dla wszystkich zasobów, brak cache dla 404 i haseł, działanie API bez Redisa |
 | `test_history.py` | `/{zasób}/{id}/history`: wpis historii po zmianie od klienta (`X-User-Id`), akcje `create`/`patch`/`update`/`cancel`/`restore`/`delete`, historia po usunięciu, brak wpisu przy nieudanej zmianie, ukrywanie haseł, błędy 400 i 404 |
 
 ## Monitoring: Prometheus + Grafana
@@ -348,4 +360,5 @@ Część kodu została wygenerowana przy pomocy AI , a następnie przejrzana i z
 | Frontend | `frontend/` (React + Vite), w tym logowanie, lista subskrypcji, widok historii zmian i style |
 | Baza danych | `INSERT`y w `db/init.sql` (dane startowe: typy, użytkownik, subskrypcje oraz wpisy historii)`|
 | Testy | większość testów w `backend/tests/` |
-| Dokumentacja | sekcje „Historia zmian” i „Monitoring” |
+| Dokumentacja | sekcje „Historia zmian”, „Monitoring” i „Kolejka zadań” |
+| Kolejka zadań (ZeroMQ) |  |
